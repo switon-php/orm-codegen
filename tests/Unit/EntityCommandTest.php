@@ -492,7 +492,7 @@ class EntityCommandTest extends TestCase
 
         $this->entityScanner->expects($this->once())
             ->method('scan')
-            ->willReturn([]);
+            ->willReturn(['archive' => ['users' => 'App\Areas\Archive\Entity\Customer']]);
 
         $this->entityClassResolver->expects($this->once())
             ->method('resolve')
@@ -507,11 +507,11 @@ class EntityCommandTest extends TestCase
         $this->filePathGenerator->expects($this->once())
             ->method('getRepositoryNamespace')
             ->with('App\\Entity', 'User')
-            ->willReturn(['namespace' => 'App\\Repositories', 'className' => 'UserRepository']);
+            ->willReturn(['namespace' => 'App\\Repository', 'className' => 'UserRepository']);
 
         $this->repositoryGenerator->expects($this->once())
             ->method('generate')
-            ->with('App\\Repositories', 'UserRepository', 'App\\Entity', 'User')
+            ->with('App\\Repository', 'UserRepository', 'App\\Entity', 'User')
             ->willReturn('<?php // repo code');
 
         $this->filePathGenerator->expects($this->once())
@@ -573,7 +573,7 @@ class EntityCommandTest extends TestCase
         $this->command->updateEntitiesDocForTest('users', 'App\\Entity\\User');
     }
 
-    public function testUpdateEntitiesDocInsertsRowAfterFirstMatchingTableRow(): void
+    public function testUpdateEntitiesDocInsertsRowAfterExistingTableRow(): void
     {
         $docPath = '/tmp/project/docs/entities.md';
 

@@ -12,6 +12,7 @@ use Switon\Core\ClassName;
 use Switon\Core\ConsoleInterface;
 use Switon\Core\Exception;
 use Switon\Core\FilesystemInterface;
+use Switon\Core\Json;
 use Switon\Core\PathAliasInterface;
 use Switon\Db\ClientInterface;
 use Switon\Db\TableScannerInterface;
@@ -35,11 +36,10 @@ use function strlen;
  * CLI entry for generating entity and repository classes from database tables.
  *
  * Road-signs:
- * - makeAction is the generation entry
- * - table scanning comes from db metadata
- * - existing entities are scanned for mapping
- * - generators write entity and repository output
- * - output paths resolve through aliases and mode
+ * - Database tables and exclusions → TableScannerInterface
+ * - Existing mappings → EntityScannerInterface
+ * - Class and area inference → EntityClassResolverInterface
+ * - Application or staged files → OutputDirectoryResolverInterface
  *
  * Guidance: Confirm connection, naming mode, and output target before generation so files land in the intended tree.
  *
@@ -114,24 +114,16 @@ class EntityCommand
 
         $generatedCount = 0;
         $skippedCount = 0;
+        $writtenPaths = [];
 
         foreach ($tables as $tableName) {
             try {
-                // Check if Entity already exists
-                $existingEntityClass = $entityMapping[$connection][$tableName] ?? null;
+                $entityInfo = ClassName::split($this->resolveEntityClass($connection, $tableName, $entityMapping));
+                $entityNamespace = $entityInfo['namespace'];
+                $entityClass = $entityInfo['className'];
 
-                if ($existingEntityClass !== null) {
-                    // Entity exists - use existing class name
-                    $entityInfo = ClassName::split($existingEntityClass);
-                    $entityNamespace = $entityInfo['namespace'];
-                    $entityClass = $entityInfo['className'];
-                } else {
-                    // Entity does not exist - infer namespace and class name
-                    // Pass all entities from all connections for prefix matching
-                    $fullClassName = $this->entityClassResolver->resolve($tableName, $entityMapping);
-                    $entityInfo = ClassName::split($fullClassName);
-                    $entityNamespace = $entityInfo['namespace'];
-                    $entityClass = $entityInfo['className'];
+                if (strcasecmp($entityClass, 'Entity') === 0) {
+                    Exception::raise('Entity is reserved for the shared base class');
                 }
 
                 // Generate Entity
@@ -156,13 +148,23 @@ class EntityCommand
                 $entityPath = $this->filePathGenerator->getEntityPath($outputDir, $entityNamespace, $entityClass);
                 $repositoryPath = $this->filePathGenerator->getRepositoryPath($outputDir, $entityNamespace, $entityClass);
 
+                foreach ([$entityPath, $repositoryPath] as $path) {
+                    if (isset($writtenPaths[$path])) {
+                        Exception::raise('Output {path} already generated for {table}', [
+                            'path' => $path, 'table' => $writtenPaths[$path],
+                        ]);
+                    }
+                }
+
                 // Ensure directories exist
                 $this->filePathGenerator->ensureDirectory($entityPath);
                 $this->filePathGenerator->ensureDirectory($repositoryPath);
 
                 // Write files
                 $this->filesystem->write($entityPath, $entityCode);
+                $writtenPaths[$entityPath] = $tableName;
                 $this->filesystem->write($repositoryPath, $repositoryCode);
+                $writtenPaths[$repositoryPath] = $tableName;
 
                 $this->console->writeLn(
                     $this->console->colorize("✓", Colors::FC_GREEN) . " Generated: $tableName"
@@ -186,10 +188,11 @@ class EntityCommand
      *
      * @param string|null $connection Connection name or null for all
      * @param bool $plain Compact one-line JSON
-     * @param string|null $table Omit for all; comma list or glob pattern
+     * @param string|null $table Table prefix, glob or comma-separated exact names
+     * @param string $naming Use camel for camelCase property names
      */
-    #[Hidden]
-    public function specAction(?string $connection = null, bool $plain = false, ?string $table = null): void
+    #[Hidden, Tool('[--connection=] [--table=] [--naming=camel] [--plain]. Preview only. Returns JSON by connection with table, class, primaryKey and properties.')]
+    public function specAction(?string $connection = null, bool $plain = false, ?string $table = null, string $naming = ''): void
     {
         $availableConnections = $this->namedLookup->names(ClientInterface::class);
         $allConnections = ($connection === null || $connection === '');
@@ -214,10 +217,10 @@ class EntityCommand
             }
             $list = [];
             foreach ($tables as $tableName) {
-                $raw = $this->entityGenerator->getTableSpec($conn, $tableName);
+                $raw = $this->entityGenerator->getTableSpec($conn, $tableName, $naming);
                 $list[] = [
                     'table' => $tableName,
-                    'class' => $this->resolveSpecEntityClass($conn, $tableName, $entityMapping),
+                    'class' => $this->resolveEntityClass($conn, $tableName, $entityMapping),
                     'primaryKey' => $raw['primaryKey'],
                     'properties' => $raw['properties'],
                 ];
@@ -232,8 +235,8 @@ class EntityCommand
             }
         }
 
-        $flags = JSON_UNESCAPED_UNICODE | ($plain ? 0 : JSON_PRETTY_PRINT);
-        $this->console->write(json_encode($result, $flags));
+        $flags = $plain ? 0 : JSON_PRETTY_PRINT;
+        $this->console->write(Json::stringify($result, $flags));
     }
 
     /**
@@ -261,7 +264,7 @@ class EntityCommand
         }
         if ($json) {
             $out = array_map(static fn ($r) => ['entity' => $r[0], 'connection' => $r[1], 'table' => $r[2]], $rows);
-            $this->console->writeLn(json_encode(['entities' => $out], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            $this->console->writeLn(Json::stringify(['entities' => $out]));
             return;
         }
         $this->console->table(['entity', 'connection', 'table'], $rows);
@@ -289,15 +292,15 @@ class EntityCommand
     }
 
     /**
-     * Resolves the entity class for spec output within the current connection scope.
+     * Resolves the entity class for preview and generation within the current connection scope.
      *
      * @param string $connection Connection name currently being processed
      * @param string $tableName Table name
-     * @param array<string, array<string, string>> $entityMapping Mapping from EntityScanner::scan()
+     * @param array<string, array<string, class-string<\Switon\Orm\Entity>>> $entityMapping Mapping from EntityScanner::scan()
      *
      * @return string Full entity class name
      */
-    protected function resolveSpecEntityClass(string $connection, string $tableName, array $entityMapping): string
+    protected function resolveEntityClass(string $connection, string $tableName, array $entityMapping): string
     {
         if (isset($entityMapping[$connection][$tableName])) {
             return $entityMapping[$connection][$tableName];
@@ -390,17 +393,21 @@ class EntityCommand
             return;
         }
         // Already has this table?
-        if (preg_match('/^\|\s*' . preg_quote($tableName, '/') . '\s\|/m', $content) === 1) {
+        if (preg_match('/^\|[ \t]*' . preg_quote($tableName, '/') . '[ \t]*\|/m', $content) === 1) {
             return;
         }
-        // Insert row after the last table data row (line like | x | y | z |)
-        if (preg_match('/^(\| [^|]+ \| [^|]+ \| [^|]* \|)\s*$/m', $content, $m, PREG_OFFSET_CAPTURE)) {
-            $last = $m[0];
-            $pos = $last[1] + strlen($last[0]);
-            $content = substr($content, 0, $pos) . "\n" . trim($row) . "\n" . substr($content, $pos);
+        // Keep the header, separator and existing rows together.
+        if (preg_match('/^(?:\|[^|\r\n]*\|[^|\r\n]*\|[^|\r\n]*\|[ \t]*(?:\r?\n|$))+/m', $content, $m, PREG_OFFSET_CAPTURE)) {
+            $pos = $m[0][1] + strlen($m[0][0]);
         } else {
-            $content .= $row;
+            $pos = strlen($content);
         }
+        $newline = str_contains($content, "\r\n") ? "\r\n" : "\n";
+        $prefix = substr($content, 0, $pos);
+        if (!str_ends_with($prefix, "\n")) {
+            $prefix .= $newline;
+        }
+        $content = $prefix . trim($row) . $newline . substr($content, $pos);
         $this->filesystem->write($docPath, $content);
     }
 
