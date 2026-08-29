@@ -18,7 +18,7 @@ interface EntityGeneratorInterface
      * @param string $table Table name
      * @param string $naming Naming strategy: 'camel' or '' for original
      *
-     * @return array{className: string, primaryKey: array<string>, properties: list<array{name: string, phpType: string, maxLength: int|null}>}
+     * @return array{className: string, primaryKey: array<string>, properties: list<array{name: string, column: string, phpType: string, maxLength: int|null}>}
      */
     public function getTableSpec(string $connection, string $table, string $naming = ''): array;
 

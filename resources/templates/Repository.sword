@@ -4,8 +4,8 @@ use {{ $entityNamespace }}\{{ $entityClass }};
 use Switon\Orm\Repository;
 
 /**
-* @extends Repository<{{ $entityClass }}>
-*/
+ * @extends Repository<{{ $entityClass }}>
+ */
 class {{ $repositoryClass }} extends Repository
 {
 }

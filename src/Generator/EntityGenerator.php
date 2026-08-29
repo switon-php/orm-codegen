@@ -12,10 +12,12 @@ use Switon\Core\Naming;
 use Switon\Db\Client;
 use Switon\Db\ClientInterface;
 use Switon\Di\NamedLookupInterface;
+use Switon\Orm\Attribute\Column;
 use Switon\Orm\Attribute\Connection;
 use Switon\Orm\Attribute\Id;
 use Switon\Orm\Attribute\NamingStrategy;
 use Switon\Orm\Attribute\Table;
+use Switon\OrmCodegen\Exception;
 use Switon\OrmCodegen\Exception\TemplateCompilationException;
 use Throwable;
 
@@ -41,16 +43,17 @@ class EntityGenerator implements EntityGeneratorInterface
     /** @var NamedLookupInterface<ClientInterface> */
     #[Autowired] protected NamedLookupInterface $namedLookup;
     #[Autowired] protected TemplateCompilerInterface $compiler;
+    #[Autowired] protected FilePathGeneratorInterface $filePathGenerator;
 
     /**
      * Returns the machine-readable entity spec for one table without generating PHP source.
-     * For entity:spec output; no code generation.
+     * Both commands use property names for primary keys and retain the original column for SQL.
      *
      * @param string $connection Database connection name
      * @param string $table Table name
      * @param string $naming Naming strategy: 'camel' or '' for original
      *
-     * @return array{className: string, primaryKey: array<string>, properties: list<array{name: string, phpType: string, maxLength: int|null}>}
+     * @return array{className: string, primaryKey: array<string>, properties: list<array{name: string, column: string, phpType: string, maxLength: int|null}>}
      */
     public function getTableSpec(string $connection, string $table, string $naming = ''): array
     {
@@ -68,6 +71,7 @@ class EntityGenerator implements EntityGeneratorInterface
             $isAudit = in_array($fieldName, $auditColumns, true);
             $properties[] = [
                 'name' => $name,
+                'column' => $fieldName,
                 'phpType' => $this->dbTypeToPhpType($dbType),
                 'maxLength' => ($maxLength !== null && !$isAudit) ? $maxLength : null,
             ];
@@ -103,40 +107,18 @@ class EntityGenerator implements EntityGeneratorInterface
         string $className,
         string $naming = ''
     ): string {
-        $db = $this->namedLookup->by(ClientInterface::class, $connection);
-        $metadata = $db->getMetadata($table);
-
-        $tableFields = (array)$metadata[Client::METADATA_ATTRIBUTES];
-        $primaryKeys = (array)$metadata[Client::METADATA_PRIMARY_KEY];
-
-        // Determine base class: check if App\Entity\Entity exists
-        $appEntityPath = '@app/Entity/Entity.php';
-        $hasAppEntity = $this->filesystem->exists($appEntityPath);
-
-        // Determine base class full name and short name for extends
-        if ($hasAppEntity) {
-            $baseClassFull = 'App\Entity\Entity';
-            // If in same namespace, use short name; otherwise use full name (will be imported)
-            $baseClassShort = ($namespace === 'App\Entity') ? 'Entity' : 'App\Entity\Entity';
-        } else {
-            $baseClassFull = 'Switon\Orm\Entity';
-            $baseClassShort = 'Switon\Orm\Entity';
+        $spec = $this->getTableSpec($connection, $table, $naming);
+        $primaryKeys = $spec['primaryKey'];
+        if (count($primaryKeys) > 1) {
+            Exception::raise('Cannot generate {table} with a composite primary key', ['table' => $table]);
         }
 
-        // Build uses array
         $uses = [];
         $attributes = [];
-
-        // Add base class to uses if needed (only if not in same namespace)
-        if ($hasAppEntity) {
-            if ($namespace !== 'App\Entity') {
-                // If using App\Entity\Entity but not in App\Entity namespace, import it
-                $uses[] = 'App\Entity\Entity';
-                // After import, use short name in extends
-                $baseClassShort = 'Entity';
-            }
-        } else {
+        if (!$this->filesystem->exists('@app/Entity/Entity.php')) {
             $uses[] = 'Switon\Orm\Entity';
+        } elseif ($namespace !== 'App\Entity') {
+            $uses[] = 'App\Entity\Entity';
         }
 
         if ($connection !== 'default') {
@@ -150,48 +132,36 @@ class EntityGenerator implements EntityGeneratorInterface
 
         $uses[] = Table::class;
 
-        // Add NamingStrategy attribute based on naming strategy
-        // 'camel': Field names are camelCase (e.g., $userId), DB columns are also camelCase (e.g., userId)
-        //          Need CamelNamingStrategy (no conversion, keep as-is)
-        // '': Field names are snake_case (e.g., $user_id), DB columns are also snake_case (e.g., user_id)
-        //     No annotation needed (no conversion, uses default behavior)
-        $camelized = ($naming === 'camel');
         if ($naming === 'camel') {
             $uses[] = NamingStrategy::class;
             $attributes[] = '#[NamingStrategy(NamingStrategy::CAMEL)]';
         }
 
         // Get constants from existing file if exists
-        $constants = $this->getConstantsFromFile($className);
+        $constants = $this->getConstantsFromFile($namespace, $className);
 
-        $auditColumns = ['created_at', 'updated_at', 'deleted_at'];
-
-        // Prepare field data for template
-        $fieldData = [];
-        foreach ($tableFields as $fieldName => $dbType) {
-            $fieldNameFinal = $camelized ? Naming::camel($fieldName) : $fieldName;
-            $isPrimaryKey = in_array($fieldName, $primaryKeys, true);
-            $maxLength = $this->extractStringLength($dbType);
-            $isAudit = in_array($fieldName, $auditColumns, true);
-
-            $fieldData[] = [
-                'name' => $fieldNameFinal,
-                'phpType' => $this->dbTypeToPhpType($dbType),
-                'isPrimaryKey' => $isPrimaryKey,
-                'maxLength' => ($maxLength !== null && !$isAudit) ? $maxLength : null,
-            ];
-        }
-
-        $hasMaxLength = false;
-        foreach ($fieldData as $f) {
-            if ($f['maxLength'] !== null) {
-                $hasMaxLength = true;
-                break;
+        $fieldData = $spec['properties'];
+        $columns = [];
+        foreach ($fieldData as $i => $field) {
+            $name = $field['name'];
+            if (isset($columns[$name])) {
+                Exception::raise('Cannot generate {table}: columns {first} and {second} map to the same property {name}', [
+                    'table' => $table,
+                    'first' => $columns[$name],
+                    'second' => $field['column'],
+                    'name' => $name,
+                ]);
+            }
+            $columns[$name] = $field['column'];
+            $fieldData[$i]['isPrimaryKey'] = in_array($field['name'], $primaryKeys, true);
+            if ($field['column'] !== $field['name']) {
+                $uses[] = Column::class;
+            }
+            if ($field['maxLength'] !== null) {
+                $uses[] = 'Switon\Validating\Attribute\MaxLength';
             }
         }
-        if ($hasMaxLength) {
-            $uses[] = 'Switon\Validating\Attribute\MaxLength';
-        }
+        $uses = array_values(array_unique($uses));
 
         // Prepare template variables
         $vars = [
@@ -200,7 +170,7 @@ class EntityGenerator implements EntityGeneratorInterface
             'attributes' => $attributes,
             'tableAttribute' => "#[Table('$table')]" . PHP_EOL,
             'className' => $className,
-            'baseClass' => $baseClassShort, // Use short name for extends clause
+            'baseClass' => 'Entity',
             'constants' => $constants,
             'fields' => $fieldData,
         ];
@@ -227,20 +197,21 @@ class EntityGenerator implements EntityGeneratorInterface
         extract($vars, EXTR_SKIP);
         try {
             eval('?>' . $compiled);
+            $generated = ob_get_contents();
         } catch (ParseError $e) {
-            // Core Exception::raise() accepts only ?Exception as previous; ParseError is Error, so do not pass it
             TemplateCompilationException::raise(
                 'Template compilation error: {error}. Preview: {compiledPreview}',
                 [
                     'error' => $e->getMessage(),
                     'templatePath' => $templatePath,
                     'compiledPreview' => substr($compiled, 0, 800),
-                ]
+                ],
+                previous: $e
             );
+        } finally {
+            ob_end_clean();
         }
 
-        // Get generated code and prepend PHP opening tag
-        $generated = ob_get_clean();
         $code = "<?php\n\ndeclare(strict_types=1);\n\n" . $generated;
 
         // Format code: ensure { is on new line after extends
@@ -289,59 +260,27 @@ class EntityGenerator implements EntityGeneratorInterface
         return '@switon.orm-codegen.resources/templates/' . $templateName . '.sword';
     }
 
-    /**
-     * Get constants from existing Entity file.
-     *
-     * @param string $entityName Entity class name
-     *
-     * @return string Constants code (indented)
-     */
-    protected function getConstantsFromFile(string $entityName): string
+    /** Reuse complete single-line constants from the matching entity, preferring application source. */
+    protected function getConstantsFromFile(string $namespace, string $entityName): string
     {
-        $possiblePaths = [
-            "@app/Entity/$entityName.php",
-            "@app/Areas/*/Entity/$entityName.php",
-            "@runtime/orm/Entity/$entityName.php",
-            "@runtime/orm/Entity/*/$entityName.php",
-            "@runtime/orm/Entity/*/*/$entityName.php",
-        ];
-
-        foreach ($possiblePaths as $pattern) {
-            $files = $this->filesystem->glob($pattern);
-            if (empty($files)) {
-                continue;
-            }
-
-            $file = $files[0];
+        foreach (['@app', '@runtime/orm'] as $directory) {
+            $file = $this->filePathGenerator->getEntityPath($directory, $namespace, $entityName);
             if (!$this->filesystem->exists($file)) {
                 continue;
             }
 
-            $content = $this->filesystem->read($file);
-            $constants = '';
-            $lines = explode("\n", $content);
-
-            foreach ($lines as $line) {
-                if (preg_match('#^\s*(?:public|protected|private)?\s*const(?:\s+[\w\\\\|&?]+)?\s+[A-Z\d_]+\s*=#', $line) === 1) {
-                    $constants .= $line . "\n";
-                } elseif (trim($line) === '' && $constants !== '') {
-                    $constants .= "\n";
+            $source = $this->filesystem->read($file);
+            // Area and nested entity namespaces can share a staged path.
+            if (preg_match('/^\s*namespace\s+([^;{]+)[;{]/m', $source, $match) && trim($match[1]) !== $namespace) {
+                continue;
+            }
+            $constants = [];
+            foreach (explode("\n", $source) as $line) {
+                if (preg_match('~^\s*(?:public|protected|private)?\s*const(?:\s+[\w\\\\|&?]+)?\s+[A-Z\d_]+\s*=.*;\s*(?://.*)?$~', $line) === 1) {
+                    $constants[] = trim($line);
                 }
             }
-
-            if ($constants) {
-                // Ensure proper indentation (4 spaces)
-                $indented = '';
-                foreach (explode("\n", trim($constants)) as $line) {
-                    if (trim($line) === '') {
-                        $indented .= "\n";
-                    } else {
-                        // Re-indent to 4 spaces
-                        $indented .= '    ' . trim($line) . "\n";
-                    }
-                }
-                return trim($indented);
-            }
+            return implode("\n    ", $constants);
         }
 
         return '';

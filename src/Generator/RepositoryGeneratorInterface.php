@@ -14,6 +14,8 @@ namespace Switon\OrmCodegen\Generator;
 interface RepositoryGeneratorInterface
 {
     /**
+     * Keep the entity import and the generic @extends annotation together in custom templates.
+     *
      * @param string $namespace Repository namespace
      * @param string $repositoryClass Repository class name
      * @param string $entityNamespace Entity namespace

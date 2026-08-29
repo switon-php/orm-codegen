@@ -8,6 +8,7 @@ use Switon\Core\FilesystemInterface;
 use Switon\Core\PathAliasInterface;
 use Switon\Di\NamedLookupInterface;
 use Switon\OrmCodegen\Generator\EntityGenerator;
+use Switon\OrmCodegen\Generator\FilePathGenerator;
 use Switon\OrmCodegen\Generator\TemplateCompilerInterface;
 
 class EntityGeneratorProbe extends EntityGenerator
@@ -22,5 +23,6 @@ class EntityGeneratorProbe extends EntityGenerator
         $this->pathAlias = $pathAlias;
         $this->namedLookup = $namedLookup;
         $this->compiler = $compiler;
+        $this->filePathGenerator = new FilePathGenerator();
     }
 }

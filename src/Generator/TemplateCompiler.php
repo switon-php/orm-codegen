@@ -41,32 +41,32 @@ class TemplateCompiler implements TemplateCompilerInterface
         );
 
         // @endif
-        $value = preg_replace('/\s*@endif\s*/', ' <?php endif; ?> ', $value);
+        $value = preg_replace('/@endif\b/', '<?php endif; ?>', $value);
 
         // @endforeach
-        $value = preg_replace('/\s*@endforeach\s*/', ' <?php endforeach; ?> ', $value);
+        $value = preg_replace('/@endforeach\b/', '<?php endforeach; ?>', $value);
 
         // @elseif (expr)
         $value = preg_replace_callback(
-            '/\s*@elseif\s*' . self::DIR_EXPR . '\s*/x',
-            static fn ($m) => ' <?php elseif (' . trim($m[1]) . '): ?> ',
+            '/@elseif\s*' . self::DIR_EXPR . '/x',
+            static fn ($m) => '<?php elseif (' . trim($m[1]) . '): ?>',
             $value
         );
 
         // @else
-        $value = preg_replace('/\s*@else\b\s*/', ' <?php else: ?> ', $value);
+        $value = preg_replace('/@else\b/', '<?php else: ?>', $value);
 
         // @if (expr) — nested parens so @if (!empty($uses)) works
         $value = preg_replace_callback(
-            '/\s*@if\s*' . self::DIR_EXPR . '\s*/x',
-            static fn ($m) => ' <?php if (' . trim($m[1]) . '): ?> ',
+            '/@if\s*' . self::DIR_EXPR . '/x',
+            static fn ($m) => '<?php if (' . trim($m[1]) . '): ?>',
             $value
         );
 
         // @foreach ($x as $y)
         return preg_replace_callback(
-            '/\s*@foreach\s*' . self::DIR_EXPR . '\s*/x',
-            static fn ($m) => ' <?php foreach (' . trim($m[1]) . '): ?> ',
+            '/@foreach\s*' . self::DIR_EXPR . '/x',
+            static fn ($m) => '<?php foreach (' . trim($m[1]) . '): ?>',
             $value
         );
     }

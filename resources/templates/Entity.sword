@@ -1,33 +1,32 @@
 namespace {{ $namespace }};
 
-@if (!empty($uses))
-    @foreach ($uses as $use)
-        use {{ $use }};
-    @endforeach
+@foreach ($uses as $use)
+use {{ $use }};
+@endforeach
 
-@endif
-@if (!empty($attributes))
-    @foreach ($attributes as $attribute)
-        {{ $attribute }}
-    @endforeach
-
-@endif
-@if (!empty($tableAttribute))
-    {!! $tableAttribute !!}
-@endif
+@foreach ($attributes as $attribute)
+{{ $attribute . PHP_EOL }}
+@endforeach
+{!! $tableAttribute !!}
 class {{ $className }} extends {{ $baseClass }}
 {
 @if (!empty($constants))
-    {{ $constants }}
+    {{ $constants . PHP_EOL }}
 
 @endif
-@foreach ($fields as $field)
-    @if (!empty($field['isPrimaryKey']))
-        #[Id]
-    @endif
-    @if (!empty($field['maxLength']))
-        #[MaxLength({{ $field['maxLength'] }})]
-    @endif
+@foreach ($fields as $i => $field)
+@if ($i > 0)
+
+@endif
+@if ($field['isPrimaryKey'])
+    #[Id]
+@endif
+@if ($field['name'] !== $field['column'])
+    #[Column('{{ $field['column'] }}')]
+@endif
+@if ($field['maxLength'] !== null)
+    #[MaxLength({{ $field['maxLength'] }})]
+@endif
     public {{ $field['phpType'] }} ${{ $field['name'] }};
 @endforeach
 }

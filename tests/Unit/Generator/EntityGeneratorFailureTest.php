@@ -12,6 +12,7 @@ use Switon\Di\NamedLookupInterface;
 use Switon\OrmCodegen\Exception\TemplateCompilationException;
 use Switon\OrmCodegen\Generator\TemplateCompilerInterface;
 use Switon\OrmCodegen\Tests\Fixtures\EntityGeneratorProbe;
+use ParseError;
 
 class EntityGeneratorFailureTest extends TestCase
 {
@@ -63,6 +64,7 @@ class EntityGeneratorFailureTest extends TestCase
             $generator->generate('default', 'users', 'App\\Entity', 'User', '');
             $this->fail('Expected TemplateCompilationException was not thrown.');
         } catch (TemplateCompilationException $exception) {
+            $this->assertInstanceOf(ParseError::class, $exception->getPrevious());
             $this->assertStringContainsString('Template compilation error', $exception->getMessage());
         } finally {
             while (ob_get_level() > $initialBufferLevel) {

@@ -31,6 +31,8 @@ class RepositoryGenerator implements RepositoryGeneratorInterface
     /**
      * Generates repository class code from the resolved entity and repository names.
      *
+     * Keep the entity import and the generic @extends annotation together in custom templates.
+     *
      * @param string $namespace Repository namespace
      * @param string $repositoryClass Repository class name
      * @param string $entityNamespace Entity namespace
@@ -70,10 +72,12 @@ class RepositoryGenerator implements RepositoryGeneratorInterface
         // Execute compiled template
         ob_start();
         extract($vars, EXTR_SKIP);
-        eval('?>' . $compiled);
-
-        // Get generated code and prepend PHP opening tag
-        $generated = ob_get_clean();
+        try {
+            eval('?>' . $compiled);
+            $generated = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
         $code = "<?php\n\ndeclare(strict_types=1);\n\n" . $generated;
 
         // Format code: ensure { is on new line after extends

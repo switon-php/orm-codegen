@@ -76,6 +76,17 @@ TPL;
         $this->assertSame('C', trim($this->renderCompiled($compiled, ['score' => 30])));
     }
 
+    public function testCompileStringPreservesIndentationAndNewlinesAroundDirectives(): void
+    {
+        $compiler = new TemplateCompiler();
+        $template = "@foreach (\$items as \$item)\n    item = {{ \$item }};\n@endforeach\n";
+
+        $compiled = $compiler->compileString($template);
+
+        $output = $this->renderCompiled($compiled, ['items' => ['a', 'b']]);
+        $this->assertSame("    item = a;\n    item = b;\n", $output);
+    }
+
     public function testTemplateCompilerImplementsContractInterface(): void
     {
         $this->assertInstanceOf(TemplateCompilerInterface::class, new TemplateCompiler());

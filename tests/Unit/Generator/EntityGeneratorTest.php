@@ -39,12 +39,15 @@ class EntityGeneratorTest extends TestCase
 
         $this->mockFilesystem->method('read')
             ->willReturnCallback(static function (string $path): string {
-                if ($path === '/virtual/app/Entity/User.php') {
+                if ($path === '@app/Entity/User.php') {
                     return <<<'PHP'
 <?php
 class User
 {
     public const STATUS_ACTIVE = 1;
+    public const MAP = [
+        'active' => 1,
+    ];
     protected const string STATUS_DISABLED = 'disabled';
 }
 PHP;
@@ -371,7 +374,7 @@ PHP;
             ''
         );
 
-        $this->assertStringContainsString('Switon\\Orm\\Entity', $code);
+        $this->assertSame('Entity', trim(substr($code, (int)strrpos($code, "\n") + 1)));
     }
 
     public function testGenerateDoesNotIncludeMaxLengthWhenOnlyAuditColumnsHaveStringTypes(): void
@@ -462,14 +465,7 @@ PHP;
         $this->mockFilesystem->method('exists')
             ->willReturnCallback(static function (string $path): bool {
                 return $path === '@app/templates/generator/Entity.sword'
-                    || $path === '/virtual/app/Entity/User.php';
-            });
-        $this->mockFilesystem->method('glob')
-            ->willReturnCallback(static function (string $pattern): array {
-                if ($pattern === '@app/Entity/User.php') {
-                    return ['/virtual/app/Entity/User.php'];
-                }
-                return [];
+                    || $path === '@app/Entity/User.php';
             });
         $this->mockCompiler->method('compileString')
             ->willReturn('<?php echo $constants; ?>');
@@ -483,7 +479,26 @@ PHP;
         );
 
         $this->assertStringContainsString('public const STATUS_ACTIVE = 1;', $code);
+        $this->assertStringNotContainsString('const MAP', $code);
         $this->assertStringContainsString("protected const string STATUS_DISABLED = 'disabled';", $code);
+    }
+
+    public function testAreaEntityIgnoresConstantsOfGlobalEntityWithSameName(): void
+    {
+        $this->mockNamedLookup->method('by')->willReturn($this->mockDbClient);
+        $this->mockDbClient->method('getMetadata')->willReturn([
+            Client::METADATA_ATTRIBUTES => ['id' => 'INT'],
+            Client::METADATA_PRIMARY_KEY => ['id'],
+        ]);
+        $this->mockFilesystem->method('exists')->willReturnCallback(
+            static fn (string $path): bool => in_array($path, ['@app/Entity/User.php', '@app/templates/generator/Entity.sword'], true)
+        );
+        $this->mockFilesystem->method('glob')->willReturn(['@app/Entity/User.php']);
+        $this->mockCompiler->method('compileString')->willReturn('<?php echo $constants; ?>');
+
+        $code = $this->generator->generate('default', 'shop_user', 'App\Areas\Shop\Entity', 'User');
+
+        $this->assertStringNotContainsString('STATUS_ACTIVE', $code);
     }
 
     public function testGenerateExtractsConstantsFromRuntimeEntityFilesToo(): void
