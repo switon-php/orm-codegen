@@ -1,106 +1,117 @@
 # ORM Codegen Package {#orm-codegen-package}
 
-`switon/orm-codegen` generates `Entity` and `Repository` classes from database tables.
-
-**Key features:**
-
-- **One command writes both classes** — `entity:make` generates the `Entity` and matching `Repository`.
-- **Preview first when needed** — `entity:spec` and `entity:list` are preview helpers.
-- **Adjust generated names** — `--naming=camel` switches property names and adds `#[NamingStrategy(NamingStrategy::CAMEL)]`.
-- **Choose the output mode** — `auto`, `app`, and `runtime` control where files are written.
-
----
+`switon/orm-codegen` reads a live database schema and generates a Switon entity and repository for each selected table.
 
 ## Installation {#installation}
-
-**Requirements:** PHP 8.3+, `switon/orm`, `switon/db`, `switon/command`, `switon/console`, `switon/di`, `switon/core`
 
 ```bash
 composer require --dev switon/orm-codegen
 ```
 
----
-
 ## Quick Start {#quick-start}
 
-Use `entity:make` from your app root.
-
-> **Note:** On Windows, run the equivalent command via `php switon.php ...`.
+Run these commands from an application with a configured database connection.
 
 ```bash
-bash bin/console entity:make users --connection=default
+bash bin/console entity:list
+bash bin/console entity:spec --connection=default --table=profile --naming=camel
+bash bin/console entity:make profile --connection=default --naming=camel
 ```
 
-Omit the table name to generate all tables in the selected connection:
-
-```bash
-bash bin/console entity:make --connection=default
-```
-
-Add `--naming=camel` when you want camel-case property names:
-
-```bash
-bash bin/console entity:make users --connection=default --naming=camel
-```
-
-That also adds `#[NamingStrategy(NamingStrategy::CAMEL)]` to the generated entity.
-
----
+Only the last command writes files. You can run it directly. Omit the positional table name to process all scanned tables on that connection. Check the printed output directory and the final generated and skipped counts.
 
 ## Core Concepts {#core-concepts}
 
-### Generation Flow {#generation-flow}
-
-- `entity:make` writes files.
-- Existing mappings are reused when they already exist.
-
 ### Preview Commands {#preview-commands}
 
-- `entity:list` is hidden; use `bash bin/console list --all` to discover it.
-- `entity:spec` shows the next class name, primary key, and properties.
+| Command | What it answers | Default scope |
+| --- | --- | --- |
+| `entity:list` | Which PHP classes already map to tables? | All scanned entity classes |
+| `entity:spec` | What class, property names, types and keys would this schema produce? | All configured connections |
+| `entity:make` | Where were the files written and which tables failed? | The `default` connection |
+
+Both inspection commands are hidden from the normal command list. Find both in `bash bin/console tool:list` or `bash bin/console list --all`. For compact JSON add `--plain` to `entity:spec`. A single `--table=profile` matches the prefix `profile*`. A comma-separated list selects exact names. The positional table in `entity:make profile` is exact.
+
+### Generation Flow {#generation-flow}
+
+Existing mappings on the selected connection take precedence. For a new table the resolver can reuse a related table's namespace or infer an area. A shared `@app/Entity/Entity.php` becomes the base class when present. Otherwise the class extends `Switon\Orm\Entity`.
+
+With `--naming=camel`, a `display_name VARCHAR(60)` column appears in the preview as follows.
+
+```json
+{"name":"displayName","column":"display_name","phpType":"string","maxLength":60}
+```
+
+For a `profile` table with an integer primary key `profile_id` and a required `display_name`, the generated entity looks like this. Without `--naming=camel`, property names keep their column names.
+
+```php
+namespace App\Entity;
+
+use Switon\Orm\Attribute\Column;
+use Switon\Orm\Attribute\Id;
+use Switon\Orm\Attribute\NamingStrategy;
+use Switon\Orm\Attribute\Table;
+use Switon\Orm\Entity;
+use Switon\Validating\Attribute\MaxLength;
+
+#[NamingStrategy(NamingStrategy::CAMEL)]
+#[Table('profile')]
+class Profile extends Entity
+{
+    #[Id]
+    #[Column('profile_id')]
+    public int $profileId;
+
+    #[Column('display_name')]
+    #[MaxLength(60)]
+    public string $displayName;
+}
+```
+
+The preview's `primaryKey` contains property names. Composite keys appear in full. Generation reports and skips those tables because the repository expects a single key. Without a declared key, the generated class has no `#[Id]`. Check that the ORM can infer `id` or a table-derived key before using key-based lookups.
+
+Review [nullable columns](faq.md#nullable-columns) before loading rows. The preview reports PHP types derived from SQL type names alone.
+
+### Repository types {#repository-types}
+
+```php
+namespace App\Repository;
+
+use App\Entity\Profile;
+use Switon\Orm\Repository;
+
+/** @extends Repository<Profile> */
+class ProfileRepository extends Repository
+{
+}
+```
+
+For this repository, `get()` returns `Profile` or throws, and `find()` returns `Profile|null`. The same type reaches `createMany()` elements, `allBy()` values and `paginate()` items. Keep the import and generic annotation together when overriding the repository template.
 
 ### Output Mode {#output-mode}
 
-`Switon\OrmCodegen\Generator\OutputDirectoryResolver` controls where generated files land.
+`Switon\OrmCodegen\Generator\OutputDirectoryResolver` selects one target per run. **Existing target files are replaced.** The command also updates `@root/docs/entities.md`.
 
-- `auto` writes to `@app` when `@app/Entity` has no business entity files, otherwise to `@runtime/orm`
-- `app` always writes to `@app`
-- `runtime` always writes to `@runtime/orm`
-- in `auto`, only the shared base `@app/Entity/Entity.php` counts as empty; subdirectories or other entity files switch output to `@runtime/orm`
-
----
+| Mode | Directory |
+| --- | --- |
+| `auto` | `@app` until `@app/Entity` contains a subdirectory or a PHP file other than `Entity.php`, then `@runtime/orm` |
+| `app` | `@app` |
+| `runtime` | `@runtime/orm` |
 
 ## Configuration {#configuration}
 
-Most projects only need scan paths.
-
 ### Entity Scan Paths {#entity-scan-paths}
 
-If your app keeps entities outside the default locations, configure `Switon\OrmCodegen\EntityScanner.paths` in `switon.yml`:
+Pair each filesystem glob with its class pattern in `switon.yml`. Include the default paths you still need when replacing the list.
 
 ```yaml
 Switon\OrmCodegen\EntityScanner:
   paths:
-    - '@app/Entity/*.php'
-    - '@app/Areas/*/Entity/*.php'
-    - '@app/Domain/*/Entity/*.php'
+    '@app/Entity/*.php': 'App\Entity\*'
+    '@app/Areas/*/Entity/*.php': 'App\Areas\*\Entity\*'
+    '@app/Domain/*/Entity/*.php': 'App\Domain\*\Entity\*'
 ```
-
-Only add paths that actually contain ORM entity classes.
-
----
-
-## Keep in Mind {#keep-in-mind}
-
-- `entity:make` regenerates `Entity` and `Repository` files.
-- Class constants are carried forward from an existing entity file.
-- Existing mappings win over new inference.
-- `entity:spec` and `entity:list` are hidden; use `bash bin/console list --all` when you want discovery.
-
----
 
 ## Next {#next}
 
-- **To read common questions:** [FAQ](faq.md#orm-codegen-faq)
-- **To see why the package prefers inspect-first generation:** [Design Rationale](design.md#design-rationale)
-- **To work with the runtime ORM contract:** [ORM Package](https://github.com/switon-php/orm/blob/main/docs/README.md)
+[FAQ](faq.md#orm-codegen-faq) · [Design rationale](design.md#design-rationale) · [ORM package](https://github.com/switon-php/orm/blob/main/docs/README.md)

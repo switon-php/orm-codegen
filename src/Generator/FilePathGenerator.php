@@ -71,7 +71,7 @@ class FilePathGenerator implements FilePathGeneratorInterface
      * @param string $outputDir Output directory alias
      * @param string $namespace Full namespace
      * @param string $className Class name
-     * @param string $subdir Subdirectory name ('Entities' or 'Repositories')
+     * @param string $subdir Subdirectory name ('Entity' or 'Repository')
      *
      * @return string File path
      */

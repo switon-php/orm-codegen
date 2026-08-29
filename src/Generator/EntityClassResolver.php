@@ -20,7 +20,7 @@ use function substr;
  * Resolves Entity class names and namespaces from table names.
  *
  * Handles Area inference and namespace resolution based on table naming patterns.
- * Uses intelligent inference with three priority levels:
+ * The command supplies only mappings for the selected connection.
  * 1. Direct match if table already has entity
  * 2. Prefix matching to inherit namespace from existing entities
  * 3. Area directory inference as fallback
@@ -39,18 +39,18 @@ class EntityClassResolver implements EntityClassResolverInterface
      * Resolve Entity full class name from table name.
      *
      * Inference priority:
-     * 1. Check if table already has entity (direct match across all connections)
-     * 2. Match by table prefix to inherit namespace from existing entities (across all connections)
+     * 1. Check if table already has entity (direct match across supplied connections)
+     * 2. Match by table prefix to inherit namespace from existing entities (across supplied connections)
      * 3. Fallback to Area inference (only if Area directory exists)
      *
      * @param string $table Table name
-     * @param array<string, array<string, string>> $entities Entity mapping from EntityScanner::scan() (all connections)
+     * @param array<string, array<string, string>> $entities Entity mapping from EntityScanner::scan() (supplied connections)
      *
-     * @return string Full class name (e.g., 'App\Areas\Rbac\Entity\Roles' or 'App\Entity\User')
+     * @return string Existing or proposed class name (e.g., 'App\Areas\Rbac\Entity\Roles' or 'App\Entity\User')
      */
     public function resolve(string $table, array $entities): string
     {
-        // Step 1: Check if table already has entity (search across all connections)
+        // Step 1: Check if table already has entity (search across supplied connections)
         foreach ($entities as $connectionEntities) {
             if (isset($connectionEntities[$table])) {
                 return $connectionEntities[$table];
@@ -70,7 +70,7 @@ class EntityClassResolver implements EntityClassResolverInterface
 
             // Try each prefix from longest to shortest
             foreach ($prefixes as $prefix) {
-                // Search across all connections
+                // Search across supplied connections
                 foreach ($entities as $connectionEntities) {
                     // Search all entities in this connection
                     foreach ($connectionEntities as $existingTable => $existingClass) {

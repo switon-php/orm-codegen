@@ -14,7 +14,7 @@ namespace Switon\OrmCodegen;
 interface EntityScannerInterface
 {
     /**
-     * @return array<string, array<string, string>> ['connection' => ['table' => 'EntityFQCN']]
+     * @return array<string, array<string, class-string<\Switon\Orm\Entity>>> ['connection' => ['table' => 'EntityFQCN']]
      */
     public function scan(): array;
 }

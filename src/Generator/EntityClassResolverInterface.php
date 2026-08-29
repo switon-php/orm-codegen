@@ -17,7 +17,7 @@ interface EntityClassResolverInterface
      * @param string $table Table name
      * @param array<string, array<string, string>> $entities Entity mapping grouped by connection
      *
-     * @return string Full class name
+     * @return string Existing or proposed class name
      */
     public function resolve(string $table, array $entities): string;
 }

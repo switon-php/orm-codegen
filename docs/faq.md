@@ -1,74 +1,52 @@
 # ORM Codegen FAQ {#orm-codegen-faq}
 
-Short answers for the most common generation questions.
+## Why does PHPStan only see Entity? {#repository-type}
 
-> **Prerequisites:** [ORM Codegen Package](README.md)
+Check the generated repository's entity import and `@extends Repository<Profile>`. A custom template that drops the type argument loses the concrete result type across lookups, collections and pagination. If a service accepts the generic interface, carry the same type across that boundary.
 
-## Getting Started {#getting-started}
+```php
+use App\Entity\Profile;
+use Switon\Orm\RepositoryInterface;
 
-### Which command should I start with? {#which-command}
+/** @param RepositoryInterface<Profile> $profileRepository */
+function displayName(RepositoryInterface $profileRepository, int $id): ?string
+{
+    return $profileRepository->find($id)?->displayName;
+}
+```
 
-Use `entity:make` to write files. Use `entity:list` or `entity:spec` only when you want a preview first.
+## Why does SQL refer to displayName instead of display_name? {#naming-camel}
 
-### How do I generate all tables from one connection? {#all-tables}
+Run `entity:spec` with the same connection and naming option as generation. If `name` and `column` differ, the entity needs `#[Column('display_name')]` on `$displayName`. Check for an older application template that omits the attribute or its import.
 
-Run `bash bin/console entity:make --connection=default`.
+## Why does loading a row fail on NULL? {#nullable-columns}
 
-### How do I generate one table only? {#single-table}
+The database metadata used for generation omits nullability. For a nullable `nickname VARCHAR(32)`, change `public string $nickname;` to `public ?string $nickname;` in the application entity. Leave it uninitialized so an omitted field stays distinct from an explicit `null`. Review this change again after regeneration.
 
-Pass the table name as the first argument, for example `bash bin/console entity:make users --connection=default`.
+## Why was a table skipped? {#skipped-tables}
 
-### What does `--naming=camel` change? {#naming-camel}
+Read the per-table error above the summary. Check `entity:spec` for composite keys, the reserved class name `Entity`, or columns such as `user_id` and `userId` that both become `$userId` in camel mode. For a property collision, omit `--naming=camel` to keep the original column names.
 
-It changes generated property naming and adds `#[NamingStrategy(NamingStrategy::CAMEL)]` to the generated entity. It does not rename the database table.
+## Why did the class name differ from the table name? {#class-name-resolution}
 
-### Why can I not see `entity:spec` in the normal CLI list? {#hidden-inspection-actions}
+Check `entity:list` for an exact mapping on that connection. For a new table, a shared table prefix can place the entity alongside related classes. If a mapping is missing, check the [scan paths](README.md#entity-scan-paths).
 
-`entity:spec` and `entity:list` are hidden. Use `bash bin/console list --all` when you want CLI discovery.
+## Why did the second run write under @runtime/orm? {#runtime-app}
 
-## Generation Behavior {#generation-behavior}
+The first run can populate `@app/Entity`, changing the next decision in [auto mode](README.md#output-mode). Compare the staged files with the application versions before copying them. Set the output mode explicitly for a fixed destination.
 
-### How are class names chosen? {#class-name-resolution}
+## How do I keep customizations across runs? {#override-templates}
 
-If a table is already linked, codegen reuses that namespace and class name. If not, it infers a name from the table.
+Override `@app/templates/generator/Entity.sword` or `@app/templates/generator/Repository.sword`. An existing file configured under `generator.templatePath.Entity` or `generator.templatePath.Repository` in `config/generator.php` takes priority. The generator copies complete single-line constants from the matching application entity. It checks the staged file only when the application source is absent. It does not merge methods, relationships or multiline declarations.
 
-### Why did files generate under `@runtime/orm` instead of `@app`? {#runtime-app}
+## Why did a full scan include sqlite_sequence? {#internal-tables}
 
-`auto` switches to `@runtime/orm` once `@app/Entity` has any entity file other than the shared base `Entity.php`, or any subdirectory. That keeps fresh output out of an existing app tree.
+SQLite can create this table for autoincrement counters. To exclude internal tables from shared DB scans, configure the scanner in `switon.yml`. This also affects other consumers of the same scanner.
 
-### What does one successful generation run write? {#generation-output}
+```yaml
+Switon\Db\TableScanner:
+  blacklist:
+    - 'sqlite_*'
+```
 
-Usually one `Entity` file and one `Repository` file. If `@root/docs/entities.md` is available, codegen also keeps that table list in sync.
-
-### Does `entity:make` overwrite target files? {#overwrite-target-files}
-
-Yes. Repeated manual edits in generated files are not the stable workflow. Keep long-term customization in templates.
-
-## Configuration {#configuration}
-
-### How do I make codegen scan entities outside `@app/Entity`? {#scan-paths}
-
-Configure `Switon\OrmCodegen\EntityScanner.paths` in `switon.yml`.
-
-### How do I override generation templates? {#override-templates}
-
-Add `@app/templates/generator/Entity.sword` and `@app/templates/generator/Repository.sword`, or set explicit template paths in `config/generator.php`. The built-in template files use the `.sword` extension.
-
-### How do I inspect the current codegen option surface? {#inspect-options}
-
-Use `bash bin/console config:options 'Switon\OrmCodegen\EntityScanner'` for scan paths and `bash bin/console config:options 'Switon\OrmCodegen\Generator\OutputDirectoryResolver'` for output mode.
-
-## Troubleshooting {#troubleshooting}
-
-### Why is codegen using the wrong database? {#wrong-connection}
-
-Most often the command ran without the intended `--connection`, so it fell back to `default`.
-
-### Why are generated classes not using my preferred namespace or class name? {#unexpected-name}
-
-Most often an existing entity-to-table mapping already won. Check mappings first, then adjust scan paths if you
-expect new inference.
-
-### Why are generated classes not using my preferred custom form? {#custom-shape}
-
-If the form needs to stay different, move it into templates instead of editing generated files after each run.
+For a single table, pass its exact name to [entity:make](README.md#quick-start).

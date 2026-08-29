@@ -1,52 +1,23 @@
 # Design Rationale {#design-rationale}
 
-`switon/orm-codegen` keeps code generation file-based, and gives you one preview pass before you write files.
+## What can a preview promise? {#inspect-before-writing}
 
-## See also {#see-also}
+`entity:list` reads the application's existing classes. `entity:spec` reads the database. Neither command is a prerequisite for `entity:make`. Generation reads the schema again, so a migration between commands can change the result.
 
-- [ORM Codegen Package](README.md) — commands, paths, and generation workflow
-- [FAQ](faq.md#orm-codegen-faq) — short answers for common questions
+Preview and generation share the same property definitions. A property has two names because PHP code and SQL use different identifiers. For example, the primary key list can contain `profileId` while the column remains `profile_id`. The generated mapping preserves that distinction for both reads and writes.
 
----
+## Why scope names to a connection? {#reuse-mapping-first}
 
-## Inspect Before Writing {#inspect-before-writing}
+An archive and a live database can both contain `orders`. Reusing the first class found across both connections could send regenerated code into the wrong namespace. The command limits exact and prefix matches to the selected connection. A staged `App\Entity\Shop\User` and `App\Areas\Shop\Entity\User` both target `Entity/Shop/User.php`. Within one run the first write wins and the command reports the later collision. Separate runs can still replace those files.
 
-The package separates current mappings from next output because generated ORM files drift easily when a project already has
-its own entity-to-table mappings.
+## Why one generic annotation? {#repository-types}
 
-- `entity:list` shows current entity-to-table mappings
-- `entity:spec` shows the next generated class name, primary key, and properties
-- `entity:make` writes files only after that preview pass
+The generated repository supplies the entity type once. The ORM already describes how that type flows through each method. Duplicating those signatures in every generated class would require regeneration whenever the ORM changes. A regression test runs PHPStan against generated files and a caller, including the items returned by a paginator's `toArray()`.
 
-That keeps the first pass easy to review and keeps scripts or direct CLI use from guessing too early.
+## Why stage regenerated files? {#keep-output-local}
 
-## Reuse Mapping First {#reuse-mapping-first}
+Generated classes often acquire application-specific relationships or methods. The default output decision uses the contents of `@app/Entity` as a signal to stage output for comparison. It does not inspect every area or check each target for edits. Use [runtime mode](README.md#output-mode) when application files must stay untouched. The command can still add missing rows to `docs/entities.md`.
 
-Existing entity mappings are the strongest signal.
+## Where do repeatable changes belong? {#customization-file-based}
 
-If a table already has an entity class, codegen reuses that namespace and class name instead of inventing a new one.
-That makes regeneration safer when apps already own part of the model layout.
-
-The trade-off is that scan paths matter. If entities live outside the default locations, the package needs to see those
-paths too.
-
-## Keep Output Placement Local {#keep-output-local}
-
-The default `auto` output mode is a compromise between first-run convenience and long-term safety.
-
-- fresh apps can write into `@app`
-- existing entity trees can move generated files into `@runtime/orm`
-- explicit `app` and `runtime` modes remove the guesswork when a project wants a fixed target
-
-The design goal is predictable placement, not a universal guess for every project.
-
-## Keep Customization File-Based {#customization-file-based}
-
-Template overrides stay simple on purpose.
-
-- explicit template paths win first
-- `@app/templates/generator/Entity.sword` and `@app/templates/generator/Repository.sword` are the common app-level
-  override points
-- built-in templates stay the fallback
-
-That keeps long-term changes close to the app instead of turning generation into a large extension API.
+Keep reusable class behavior in the shared entity base and repeated source changes in [template overrides](faq.md#override-templates). An override replaces the complete template, so review column mappings and the repository type argument when upgrading.

@@ -46,7 +46,7 @@ class EntityScanner implements EntityScannerInterface
      * Returns a mapping of connection names to table-to-entity-class mappings.
      * Structure: `['connection' => ['table' => 'FullEntityClass']]`
      *
-     * @return array<string, array<string, string>> Mapping structure
+     * @return array<string, array<string, class-string<\Switon\Orm\Entity>>> Mapping structure
      */
     public function scan(): array
     {
@@ -62,7 +62,7 @@ class EntityScanner implements EntityScannerInterface
      * Scans one candidate class and adds it to the mapping when it is a valid ORM entity.
      *
      * @param class-string $className Entity class name to inspect
-     * @param array<string, array<string, string>> $mapping Mapping array to populate
+     * @param array<string, array<string, class-string<\Switon\Orm\Entity>>> $mapping Mapping array to populate
      */
     protected function scanClass(string $className, array &$mapping): void
     {
